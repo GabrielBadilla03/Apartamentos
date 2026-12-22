@@ -72,7 +72,7 @@ public sealed class ReporteService(
                         servicio.FechaVencimiento?.ToString("yyyy-MM-dd") ?? "",
                         TextoApartamentos(servicio.Apartamentos),
                         "Sí",
-                        TextoMonto(resultado?.Monto)
+                        item.SinPendientes ? "Sin pendientes" : TextoMonto(resultado?.Monto)
                     });
                 }
             }
@@ -90,7 +90,10 @@ public sealed class ReporteService(
             foreach (var servicio in ordenados)
             {
                 ct.ThrowIfCancellationRequested();
-                var resultado = montos ? await ConsultarMonto("luz", servicio.IdLuz, ct) : null;
+                var consultaPdf = montos
+                    ? await ConsultarMonto("luz", servicio.IdLuz, ct)
+                    : (Resultado: (ResultadoConsulta?)null, SinPendientes: false);
+                var resultado = consultaPdf.Resultado;
                 if (montos && resultado is { Monto: > 0 })
                     await RegistrarMontoLuzAsync(servicio.IdLuz, resultado.Monto, ct);
 
@@ -100,7 +103,7 @@ public sealed class ReporteService(
                     servicio.FechaVencimiento?.ToString("yyyy-MM-dd") ?? "",
                     TextoApartamentos(servicio.Apartamentos),
                     servicio.Pagar ? "Sí" : "No",
-                    montos ? TextoMonto(resultado?.Monto) : ""
+                    montos ? (consultaPdf.SinPendientes ? "Sin pendientes" : TextoMonto(resultado?.Monto)) : ""
                 });
 
                 if (montos && resultado?.FechaVencimiento is DateTime nuevaFecha &&
@@ -152,20 +155,25 @@ public sealed class ReporteService(
         log.LogInformation("Monto de ICE guardado: NIS {Nis}, importe {Monto}", nis, monto);
     }
 
-    private async Task<ResultadoConsulta?> ConsultarMonto(string tipo, long nis, CancellationToken ct)
+    private async Task<(ResultadoConsulta? Resultado, bool SinPendientes)> ConsultarMonto(string tipo, long nis, CancellationToken ct)
     {
         try
         {
-            return await consulta.ConsultarAsync(tipo, nis, ct);
+            return (await consulta.ConsultarAsync(tipo, nis, ct), false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
+        catch (SinRecibosPendientesException)
+        {
+            log.LogInformation("Sin recibos pendientes para {Tipo} NIS {Nis}; siguiente codigo.", tipo, nis);
+            return (null, true);
+        }
         catch (Exception ex)
         {
             log.LogWarning(ex, "No fue posible consultar {Tipo} NIS {Nis} para PDF", tipo, nis);
-            return null;
+            return (null, false);
         }
     }
 
