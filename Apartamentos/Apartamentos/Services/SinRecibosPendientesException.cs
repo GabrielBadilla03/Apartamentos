@@ -1,5 +1,8 @@
 namespace Apartamentos.Services;
 
-// Indica que la consulta finalizo sin encontrar una fila de recibo pendiente.
-// No se debe guardar fecha ni monto para ese servicio.
-public sealed class SinRecibosPendientesException(string message) : Exception(message);
+// No se encontro una fila de recibo en el portal del proveedor.
+// No equivale necesariamente a que el cliente este al dia.
+public sealed class SinRecibosPendientesException : Exception
+{
+    public SinRecibosPendientesException(string message) : base(message) { }
+}
