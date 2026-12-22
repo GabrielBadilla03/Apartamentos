@@ -60,6 +60,10 @@ public sealed class LuzController(ApplicationDbContext db, IConsultaRecibosServi
             var r=await consulta.ConsultarAsync("luz",id,ct);
             TempData["Mensaje"]=$"NIS {id}: importe consultado {r.Monto:N2}; vencimiento {r.FechaVencimiento?.ToString("dd/MM/yyyy")??"no disponible"}. No se guardaron cambios.";
         }
+        catch (SinRecibosPendientesException)
+        {
+            TempData["Mensaje"] = $"${id}: ICE no devolvio un recibo pendiente. No se modificaron fechas ni montos.";
+        }
         catch(Exception ex){log.LogError(ex,"Error consulta sin registro {Id}",id);TempData["Error"]="No se pudo consultar la pagina oficial: "+ex.Message;}
         return RedirectToAction(nameof(Index));
     }
@@ -80,6 +84,10 @@ public sealed class LuzController(ApplicationDbContext db, IConsultaRecibosServi
             }
             await db.SaveChangesAsync(ct);
             TempData["Mensaje"]=$"Consulta terminada. Monto: {r.Monto:N2}. No es un pago bancario.";
+        }
+        catch (SinRecibosPendientesException)
+        {
+            TempData["Mensaje"] = $"${id}: sin recibos pendientes en ICE. No hay datos nuevos que guardar.";
         }
         catch(Exception ex){log.LogError(ex,"Error de consulta luz: {Id}",id);TempData["Error"]="Consulta automatica no completada: "+ex.Message;}
         return RedirectToAction(nameof(Index));
@@ -115,10 +123,15 @@ public sealed class LuzController(ApplicationDbContext db, IConsultaRecibosServi
         }
 
         var porId = servicios.ToDictionary(x => x.IdLuz);
-        int actualizados = 0, sinCambio = 0, sinFecha = 0, fallidos = 0;
+        int actualizados = 0, sinCambio = 0, sinFecha = 0, sinPendientes = 0, fallidos = 0;
         foreach (var consultaItem in consultas)
         {
             ct.ThrowIfCancellationRequested();
+            if (consultaItem.SinPendientes)
+            {
+                sinPendientes++;
+                continue;
+            }
             if (consultaItem.Error is not null || consultaItem.Resultado is null)
             {
                 fallidos++;
@@ -141,7 +154,7 @@ public sealed class LuzController(ApplicationDbContext db, IConsultaRecibosServi
             actualizados++;
         }
 
-        TempData["Mensaje"] = $"Fechas actualizadas: {actualizados}. Sin cambios: {sinCambio}. Sin fecha: {sinFecha}. Consultas fallidas: {fallidos}.";
+        TempData["Mensaje"] = $"Fechas actualizadas: {actualizados}. Sin cambios: {sinCambio}. Sin fecha: {sinFecha}. Sin pendientes: {sinPendientes}. Consultas fallidas: {fallidos}.";
         return RedirectToAction(nameof(Index));
     }
 
