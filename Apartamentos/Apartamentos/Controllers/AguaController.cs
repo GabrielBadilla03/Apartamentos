@@ -60,6 +60,10 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
             var r=await consulta.ConsultarAsync("agua",id,ct);
             TempData["Mensaje"]=$"NIS {id}: importe consultado {r.Monto:N2}; vencimiento {r.FechaVencimiento?.ToString("dd/MM/yyyy")??"no disponible"}. No se guardaron cambios.";
         }
+        catch (SinRecibosPendientesException)
+        {
+            TempData["Mensaje"] = $"${id}: AyA no devolvio un recibo pendiente. No se modificaron fechas ni montos.";
+        }
         catch(Exception ex){log.LogError(ex,"Error consulta sin registro {Id}",id);TempData["Error"]="No se pudo consultar la pagina oficial: "+ex.Message;}
         return RedirectToAction(nameof(Index));
     }
@@ -80,6 +84,10 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
             }
             await db.SaveChangesAsync(ct);
             TempData["Mensaje"]=$"Consulta terminada. Monto: {r.Monto:N2}. No es un pago bancario.";
+        }
+        catch (SinRecibosPendientesException)
+        {
+            TempData["Mensaje"] = $"${id}: sin recibos pendientes en AyA. No hay datos nuevos que guardar.";
         }
         catch(Exception ex){log.LogError(ex,"Error de consulta agua: {Id}",id);TempData["Error"]="Consulta automatica no completada: "+ex.Message;}
         return RedirectToAction(nameof(Index));
@@ -102,7 +110,7 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
         }
 
         var fechasActuales = servicios.ToDictionary(x => x.IdAgua, x => x.FechaVencimiento);
-        int actualizados = 0, sinCambio = 0, sinFecha = 0, fallidos = 0;
+        int actualizados = 0, sinCambio = 0, sinFecha = 0, sinPendientes = 0, fallidos = 0;
         int erroresGuardado = 0;
         string? errorGeneral = null;
 
@@ -114,6 +122,11 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
                 "agua", servicios.Select(x => x.IdAgua).ToArray(), ct))
             {
                 ct.ThrowIfCancellationRequested();
+                if (item.SinPendientes)
+                {
+                    sinPendientes++;
+                    continue;
+                }
                 if (item.Error is not null || item.Resultado is null)
                 {
                     fallidos++;
@@ -182,7 +195,7 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
 
         TempData["Mensaje"] =
             $"AyA: fechas guardadas {actualizados}; sin cambios {sinCambio}; sin fecha {sinFecha}; " +
-            $"consultas fallidas {fallidos}; errores al guardar {erroresGuardado}.";
+            $"sin pendientes {sinPendientes}; consultas fallidas {fallidos}; errores al guardar {erroresGuardado}.";
 
         if (errorGeneral is not null)
             TempData["Error"] = "Se interrumpio la consulta de AyA, pero se conservaron las fechas ya guardadas. " +
