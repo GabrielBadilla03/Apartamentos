@@ -415,6 +415,9 @@ public sealed class ConsultaRecibosSeleniumService(
             catch (StaleElementReferenceException) { filaAnterior = null; }
         }
 
+        // Una advertencia antigua de "sin recibos" no corresponde al NIS nuevo.
+        bool avisoAnterior = PaginaIndicaSinPendientes(driver);
+
         var consultar = Buscar(driver, 25, ct,
             By.XPath(consultarXpath),
             By.XPath("//app-consultar-factura//button[contains(., 'Consultar')]"));
@@ -457,7 +460,7 @@ public sealed class ConsultaRecibosSeleniumService(
             }
         };
 
-        var monto = EsperarMontoOSinPendientes(driver, "agua", nis, ct, filaActualizada,
+        var monto = EsperarMontoOSinPendientes(driver, "agua", nis, ct, filaActualizada, avisoAnterior,
             By.XPath(montoXpath),
             By.XPath("//app-grid-table//ag-grid-angular//div[contains(@class,'ag-center-cols-container')]//div[contains(@class,'ag-row')]//div[contains(@class,'ag-cell')][6]//span"));
         var fecha = BuscarOpcional(driver, 4, ct,
@@ -581,7 +584,7 @@ public sealed class ConsultaRecibosSeleniumService(
             By.XPath("/html/body/div/div/main/div[2]/div/div/div/form/div[4]/button"));
         button.Click();
 
-        var monto = EsperarMontoOSinPendientes(driver, "luz", nis, ct, null,
+        var monto = EsperarMontoOSinPendientes(driver, "luz", nis, ct, null, false,
             By.XPath("//table//tbody/tr[1]/td[4]//div[2]"),
             By.XPath("/html/body/div/div/main/div[2]/div/div/div/div/div[1]/div[3]/table/tbody/tr/td[4]/div[2]"));
         var fecha = BuscarOpcional(driver, 6, ct,
@@ -594,7 +597,7 @@ public sealed class ConsultaRecibosSeleniumService(
     // El valor es configurable porque los portales pueden responder lentamente.
     private IWebElement EsperarMontoOSinPendientes(
         IWebDriver driver, string proveedor, long nis, CancellationToken ct,
-        Func<IWebDriver, bool>? resultadoNuevo, params By[] selectoresMonto)
+        Func<IWebDriver, bool>? resultadoNuevo, bool avisoAnterior, params By[] selectoresMonto)
     {
         int segundos = Math.Clamp(
             config.GetValue("Consulta:EsperaResultadoSinPendientesSegundos", 12), 5, 30);
@@ -615,7 +618,7 @@ public sealed class ConsultaRecibosSeleniumService(
 
                 // Con una respuesta explicita de "sin datos", no esperar el
                 // timeout completo. El plazo cubre cargas temporales del portal.
-                if (inicio.Elapsed >= TimeSpan.FromMilliseconds(1500) &&
+                if (!avisoAnterior && inicio.Elapsed >= TimeSpan.FromMilliseconds(1500) &&
                     PaginaIndicaSinPendientes(d))
                     throw new SinRecibosPendientesException(
                         $"{proveedor} NIS {nis}: el portal indica que no hay recibos pendientes.");
