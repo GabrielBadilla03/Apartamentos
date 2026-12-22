@@ -1,7 +1,8 @@
 namespace Apartamentos.Services;
 
-/// <summary>Resultado individual de una consulta en lote; una falla no detiene las restantes.</summary>
+// SinPendientes distingue la ausencia de un recibo de un error real del portal.
 public sealed record ResultadoConsultaLote(
     long NumeroServicio,
     ResultadoConsulta? Resultado,
-    string? Error);
+    string? Error,
+    bool SinPendientes = false);
