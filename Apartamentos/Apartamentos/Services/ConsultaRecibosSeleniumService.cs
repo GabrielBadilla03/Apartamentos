@@ -183,6 +183,14 @@ public sealed class ConsultaRecibosSeleniumService(
                 {
                     throw;
                 }
+                catch (SinRecibosPendientesException ex)
+                {
+                    log.LogInformation("{Proveedor} NIS {Nis}: sin recibos pendientes o sin fila de recibo visible. Se continua con el siguiente.",
+                        proveedor, numero);
+                    var item = new ResultadoConsultaLote(numero, null, null, SinPendientes: true);
+                    resultados.Add(item);
+                    alResultado?.Invoke(item);
+                }
                 catch (Exception ex)
                 {
                     log.LogWarning(ex, "Fallo la consulta de fecha de {Proveedor} NIS {Nis}",
@@ -431,35 +439,28 @@ public sealed class ConsultaRecibosSeleniumService(
             ((IJavaScriptExecutor)driver).ExecuteScript("arguments[0].click();", consultar);
         }
 
-        if (filaAnterior is not null)
+        // No conservar la tabla anterior cuando no aparece una nueva fila.
+        // El sitio puede mostrar "sin datos" en lugar de monto y vencimiento.
+        Func<IWebDriver, bool>? filaActualizada = filaAnterior is null ? null : d =>
         {
-            var esperarActualizacion = new WebDriverWait(driver, TimeSpan.FromSeconds(35))
-            { PollingInterval = TimeSpan.FromMilliseconds(500) };
-            esperarActualizacion.Until(d =>
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    // La respuesta actualizo o reemplazo la fila.
-                    _ = filaAnterior.Displayed;
-                    var actual = d.FindElements(selectorFila).FirstOrDefault();
-                    return actual is not null &&
-                           !string.IsNullOrWhiteSpace(actual.Text) &&
-                           !string.Equals(textoAnterior, actual.Text, StringComparison.Ordinal);
-                }
-                catch (StaleElementReferenceException)
-                {
-                    return true;
-                }
-            });
-        }
+                _ = filaAnterior.Displayed;
+                var actual = d.FindElements(selectorFila).FirstOrDefault();
+                return actual is not null &&
+                       !string.IsNullOrWhiteSpace(actual.Text) &&
+                       !string.Equals(textoAnterior, actual.Text, StringComparison.Ordinal);
+            }
+            catch (StaleElementReferenceException)
+            {
+                return true;
+            }
+        };
 
-        // Usar primero las rutas exactas de la tabla actual. Los XPath
-        // genericos quedan como respaldo ante cambios menores de estructura.
-        var monto = Buscar(driver, 35, ct,
+        var monto = EsperarMontoOSinPendientes(driver, "agua", nis, ct, filaActualizada,
             By.XPath(montoXpath),
             By.XPath("//app-grid-table//ag-grid-angular//div[contains(@class,'ag-center-cols-container')]//div[contains(@class,'ag-row')]//div[contains(@class,'ag-cell')][6]//span"));
-        var fecha = BuscarOpcional(driver, 12, ct,
+        var fecha = BuscarOpcional(driver, 4, ct,
             By.XPath(vencimientoXpath),
             By.XPath("//app-grid-table//ag-grid-angular//div[contains(@class,'ag-center-cols-container')]//div[contains(@class,'ag-row')]//div[contains(@class,'ag-cell')][3]//span"));
 
@@ -580,7 +581,7 @@ public sealed class ConsultaRecibosSeleniumService(
             By.XPath("/html/body/div/div/main/div[2]/div/div/div/form/div[4]/button"));
         button.Click();
 
-        var monto = Buscar(driver, 35, ct,
+        var monto = EsperarMontoOSinPendientes(driver, "luz", nis, ct, null,
             By.XPath("//table//tbody/tr[1]/td[4]//div[2]"),
             By.XPath("/html/body/div/div/main/div[2]/div/div/div/div/div[1]/div[3]/table/tbody/tr/td[4]/div[2]"));
         var fecha = BuscarOpcional(driver, 6, ct,
@@ -588,6 +589,87 @@ public sealed class ConsultaRecibosSeleniumService(
             By.XPath("/html/body/div/div/main/div[2]/div/div/div/div/div[1]/div[3]/table/tbody/tr/td[5]/div[2]/span"));
         return new ResultadoConsulta(ParseMonto(monto.Text), ParseFecha(fecha?.Text));
     }
+
+    // Espera acotada: si no hay una fila de recibo, no bloquear el lote.
+    // El valor es configurable porque los portales pueden responder lentamente.
+    private IWebElement EsperarMontoOSinPendientes(
+        IWebDriver driver, string proveedor, long nis, CancellationToken ct,
+        Func<IWebDriver, bool>? resultadoNuevo, params By[] selectoresMonto)
+    {
+        int segundos = Math.Clamp(
+            config.GetValue("Consulta:EsperaResultadoSinPendientesSegundos", 12), 5, 30);
+        var inicio = Stopwatch.StartNew();
+        var espera = new WebDriverWait(driver, TimeSpan.FromSeconds(segundos))
+        { PollingInterval = TimeSpan.FromMilliseconds(400) };
+        try
+        {
+            return espera.Until(d =>
+            {
+                ct.ThrowIfCancellationRequested();
+                // El mensaje puede aparecer un instante antes de la respuesta definitiva.
+                if (inicio.Elapsed >= TimeSpan.FromMilliseconds(1200) &&
+                    PaginaIndicaSinPendientes(d))
+                    throw new SinRecibosPendientesException(
+                        $"{proveedor} NIS {nis}: el portal indica que no hay recibos pendientes.");
+
+                if (resultadoNuevo is not null && !resultadoNuevo(d))
+                    return null;
+
+                return BuscarVisibleInmediato(d, selectoresMonto);
+            })!;
+        }
+        catch (WebDriverTimeoutException)
+        {
+            // No afirmar que el servicio esta al dia: solo que no se encontro fila.
+            throw new SinRecibosPendientesException(
+                $"{proveedor} NIS {nis}: no se detecto una fila de recibo " +
+                $"en los {segundos} segundos de espera. Se pasa al siguiente codigo.");
+        }
+    }
+
+    private static IWebElement? BuscarVisibleInmediato(
+        IWebDriver driver, params By[] selectores)
+    {
+        foreach (var selector in selectores)
+        {
+            try
+            {
+                var elemento = driver.FindElements(selector)
+                    .FirstOrDefault(x => x.Displayed && !string.IsNullOrWhiteSpace(x.Text));
+                if (elemento is not null) return elemento;
+            }
+            catch (StaleElementReferenceException) { }
+        }
+        return null;
+    }
+
+    private static bool PaginaIndicaSinPendientes(IWebDriver driver)
+    {
+        // AG Grid en AyA; avisos del portal ICE. Solo mensajes visibles.
+        var avisos = driver.FindElements(By.CssSelector(
+            ".ag-overlay-no-rows-center, .ag-overlay-no-rows-wrapper, " +
+            "[role='alert'], .alert, .p-toast-message, .swal2-html-container"));
+        foreach (var elemento in avisos)
+        {
+            try
+            {
+                if (elemento.Displayed && TextoIndicaSinPendientes(elemento.Text))
+                    return true;
+            }
+            catch (StaleElementReferenceException) { }
+        }
+        // Algunos portales escriben el aviso en un div sin clase de alerta.
+        var cuerpo = driver.FindElements(By.TagName("body")).FirstOrDefault();
+        return cuerpo is not null && TextoIndicaSinPendientes(cuerpo.Text);
+    }
+
+    private static bool TextoIndicaSinPendientes(string? texto) =>
+        !string.IsNullOrWhiteSpace(texto) &&
+        Regex.IsMatch(texto, 
+            @"(?i)(no\s+rows\s+to\s+show|sin\s+(?:datos|registros|facturas|recibos)" +
+            @"|no\s+(?:hay|existen|se\s+encontraron|se\s+encontraron|registra|presenta)" +
+            @"[^\r\n.]{0,70}(?:recibos|facturas|pendientes|deudas)" +
+            @"|no\s+(?:tiene|posee)\s+(?:deudas|facturas|recibos)\s+pendientes)");
 
     private static void EsperarConCancelacion(TimeSpan tiempo, CancellationToken ct)
     {
