@@ -606,16 +606,21 @@ public sealed class ConsultaRecibosSeleniumService(
             return espera.Until(d =>
             {
                 ct.ThrowIfCancellationRequested();
-                // El mensaje puede aparecer un instante antes de la respuesta definitiva.
-                if (inicio.Elapsed >= TimeSpan.FromMilliseconds(1200) &&
+                // Priorizar una fila real si la pagina muestra un aviso antiguo.
+                if (resultadoNuevo is null || resultadoNuevo(d))
+                {
+                    var monto = BuscarVisibleInmediato(d, selectoresMonto);
+                    if (monto is not null) return monto;
+                }
+
+                // Con una respuesta explicita de "sin datos", no esperar el
+                // timeout completo. El plazo cubre cargas temporales del portal.
+                if (inicio.Elapsed >= TimeSpan.FromMilliseconds(1500) &&
                     PaginaIndicaSinPendientes(d))
                     throw new SinRecibosPendientesException(
                         $"{proveedor} NIS {nis}: el portal indica que no hay recibos pendientes.");
 
-                if (resultadoNuevo is not null && !resultadoNuevo(d))
-                    return null;
-
-                return BuscarVisibleInmediato(d, selectoresMonto);
+                return null;
             })!;
         }
         catch (WebDriverTimeoutException)
@@ -666,9 +671,10 @@ public sealed class ConsultaRecibosSeleniumService(
     private static bool TextoIndicaSinPendientes(string? texto) =>
         !string.IsNullOrWhiteSpace(texto) &&
         Regex.IsMatch(texto, 
-            @"(?i)(no\s+rows\s+to\s+show|sin\s+(?:datos|registros|facturas|recibos)" +
-            @"|no\s+(?:hay|existen|se\s+encontraron|se\s+encontraron|registra|presenta)" +
-            @"[^\r\n.]{0,70}(?:recibos|facturas|pendientes|deudas)" +
+            @"(?i)(no\s+rows\s+to\s+show|no\s+records\s+found" +
+            @"|sin\s+(?:datos|registros|resultados|facturas|recibos)" +
+            @"|no\s+(?:hay|existen|se\s+encontraron|registra|presenta)" +
+            @"[^\r\n.]{0,70}(?:datos|registros|resultados|recibos|facturas|pendientes|deudas)" +
             @"|no\s+(?:tiene|posee)\s+(?:deudas|facturas|recibos)\s+pendientes)");
 
     private static void EsperarConCancelacion(TimeSpan tiempo, CancellationToken ct)
