@@ -62,7 +62,7 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
         }
         catch (SinRecibosPendientesException)
         {
-            TempData["Mensaje"] = $"${id}: AyA no devolvio un recibo pendiente. No se modificaron fechas ni montos.";
+            TempData["Mensaje"] = $"{id}: AyA no devolvio un recibo pendiente. No se modificaron fechas ni montos.";
         }
         catch(Exception ex){log.LogError(ex,"Error consulta sin registro {Id}",id);TempData["Error"]="No se pudo consultar la pagina oficial: "+ex.Message;}
         return RedirectToAction(nameof(Index));
@@ -87,7 +87,7 @@ public sealed class AguaController(ApplicationDbContext db, IConsultaRecibosServ
         }
         catch (SinRecibosPendientesException)
         {
-            TempData["Mensaje"] = $"${id}: sin recibos pendientes en AyA. No hay datos nuevos que guardar.";
+            TempData["Mensaje"] = $"{id}: sin recibos pendientes en AyA. No hay datos nuevos que guardar.";
         }
         catch(Exception ex){log.LogError(ex,"Error de consulta agua: {Id}",id);TempData["Error"]="Consulta automatica no completada: "+ex.Message;}
         return RedirectToAction(nameof(Index));
